@@ -6,10 +6,10 @@ const TOKEN_CONFIG = {
   xHandle: "@usepeakfun",
   xUrl: "https://x.com/usepeakfun",
   domain: "usepeak.fun",
-  ca: "",                 // contract address / mint, empty until launch
-  liveMode: false,        // false = demo preview + simulator; true = live MC drives the goat
+  ca: "7s65WSX2iRToUoocSE6wQM1jELytt8Ui3onA95Hkpump",                 // contract address / mint, empty until launch
+  liveMode: true,        // false = demo preview + simulator; true = live MC drives the goat
   demoStartMc: 4000,      // hero MC while in demo (pre-launch shows ~$4K)
-  demoAmbient: true,      // gentle demo buys/sells so the preview feels alive
+  demoAmbient: false,      // gentle demo buys/sells so the preview feels alive
   pollIntervalMs: 2000,
   supply: 1e9,            // pump.fun supply, used to turn Jupiter price into MC
 };
