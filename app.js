@@ -175,9 +175,9 @@ const sfx = {
 
 // ===================== WORLD =====================
 // Trail parameter u: 0 at basecamp, 1 at the summit. Space continues past u = 1.
-const U_SUMMIT = mcToT(350000);
-const U_LIFT = mcToT(560000);
-const RUN = 5400;          // world px from basecamp to summit (horizontal)
+const U_SUMMIT = mcToT(750000);
+const U_LIFT = mcToT(880000);
+const RUN = 18000;         // world px from basecamp to summit (horizontal) — long epic climb
 const RISE = 0.40;         // slope dy/dx
 
 function uOfT(t) { return t / U_SUMMIT; }
@@ -208,7 +208,7 @@ function trailY(u) {
 }
 function trailSlope(u) {
   const d = 0.002;
-  const e = 0.012; // average over a wider span so the goat follows the ridge, not every crag tooth
+  const e = 0.004; // average over a wider span (~72px) so the goat follows the ridge, not every crag tooth
   return Math.atan2(trailY(u + e) - trailY(u - e), trailX(u + e) - trailX(u - e));
 }
 // goat path: on the trail until the summit, then leaping off into space
@@ -1963,9 +1963,9 @@ function triggerSell({ sol = 0.4, wallet = null, dump = false, feed = true } = {
 // ===================== UPDATE =====================
 function update(dt) {
   state.time += dt;
-  // ease mc
-  const k = 1 - Math.pow(0.002, dt);
-  state.mc += (state.targetMc - state.mc) * Math.min(1, k * 0.9 + dt * 1.5);
+  // ease mc — steady visible uphill walk so you watch the goat climb ridge by ridge
+  const k = 1 - Math.pow(0.18, dt);
+  state.mc += (state.targetMc - state.mc) * Math.min(1, k);
   if (Math.abs(state.mc - state.targetMc) < 1) state.mc = state.targetMc;
 
   const gt = mcToT(state.mc);
@@ -2164,7 +2164,7 @@ function render() {
   if (gp.air > 0) ctx.rotate(-0.25 * Math.min(1, gp.air * 2));
   drawGoat({
     hop: hop.k, slip: slip.k, ear: state.earWiggle, blink: state.blink > 0,
-    stride: Math.abs(state.mc - state.targetMc) > 30 ? 1 : 0, air: gp.air,
+    stride: Math.abs(state.mc - state.targetMc) > 10 ? 1 : 0, air: gp.air,
     space: spaceAmt(),
   });
   ctx.restore();
