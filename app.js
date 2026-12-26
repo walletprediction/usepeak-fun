@@ -7,6 +7,7 @@ const TOKEN_CONFIG = {
   xUrl: "https://x.com/usepeakfun",
   domain: "usepeak.fun",
   ca: "7s65WSX2iRToUoocSE6wQM1jELytt8Ui3onA95Hkpump",                 // contract address / mint, empty until launch
+  pool: "5eY7yBoUgwd78cvmYQqBRyaFKdGRExWLCTarcT3ehyFU", // GeckoTerminal Solana pool for live trade tape
   liveMode: true,        // false = demo preview + simulator; true = live MC drives the goat
   demoStartMc: 4000,      // hero MC while in demo (pre-launch shows ~$4K)
   demoAmbient: false,      // gentle demo buys/sells so the preview feels alive
@@ -15,12 +16,12 @@ const TOKEN_CONFIG = {
 };
 // =====================================================================
 
-const MIN_MC = 4000;
+const MIN_MC = 2000;
 const MAX_MC = 1000000;
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 
 const ZONES = [
-  { key: "base",    name: "Basecamp",   mc: 4000,   color: "#E0A93B" },
+  { key: "base",    name: "Basecamp",   mc: 2000,   color: "#E0A93B" },
   { key: "pine",    name: "Pine Ridge", mc: 10000,  color: "#2D6A4F" },
   { key: "cliff",   name: "Cliffside",  mc: 25000,  color: "#A65E46" },
   { key: "snow",    name: "Snowline",   mc: 75000,  color: "#9FC3DC" },
@@ -54,7 +55,7 @@ function zoneIndexForMc(mc) {
 }
 function hash(n) { const x = Math.sin(n * 91.7 + 17.3) * 43758.5453; return x - Math.floor(x); }
 
-const ALT_STOPS = [[4000, 1120], [10000, 1840], [25000, 2640], [75000, 3410], [150000, 4790], [350000, 6180], [750000, 26000], [1000000, 98000]];
+const ALT_STOPS = [[2000, 1000], [4000, 1120], [10000, 1840], [25000, 2640], [75000, 3410], [150000, 4790], [350000, 6180], [750000, 26000], [1000000, 98000]];
 function altitudeMeters(mc) {
   mc = clamp(mc, MIN_MC, MAX_MC);
   for (let i = 0; i < ALT_STOPS.length - 1; i++) {
@@ -2493,11 +2494,95 @@ async function pollLiveMc() {
   if (fetched) { lastPolledMC = fetched; applyLiveMc(fetched, "poll"); }
 }
 
+let geckoPool = TOKEN_CONFIG.pool || "";
+let geckoBootstrapped = false;
+
+async function ensureGeckoPool() {
+  if (geckoPool) return geckoPool;
+  try {
+    const ca = encodeURIComponent(String(TOKEN_CONFIG.ca).trim());
+    const r = await fetch("https://api.geckoterminal.com/api/v2/networks/solana/tokens/" + ca + "/pools");
+    if (!r.ok) return "";
+    const d = await r.json();
+    const id = d?.data?.[0]?.id || "";
+    if (id.startsWith("solana_")) geckoPool = id.slice(7);
+  } catch (_) {}
+  return geckoPool;
+}
+
+async function pollGeckoTrades() {
+  if (!isLive()) return;
+  const pool = await ensureGeckoPool();
+  if (!pool) return;
+  try {
+    const r = await fetch("https://api.geckoterminal.com/api/v2/networks/solana/pools/" + encodeURIComponent(pool) + "/trades");
+    if (!r.ok) return;
+    const d = await r.json();
+    const list = Array.isArray(d?.data) ? d.data : [];
+    if (!list.length) return;
+
+    // Update live MC from the newest trade's token USD price
+    const newest = list[0]?.attributes;
+    if (newest) {
+      const isBuy = newest.kind === "buy";
+      const tokenUsd = Number(isBuy ? newest.price_to_in_usd : newest.price_from_in_usd);
+      if (Number.isFinite(tokenUsd) && tokenUsd > 0) {
+        applyLiveMc(tokenUsd * (TOKEN_CONFIG.supply || 1e9), "ws");
+      }
+    }
+
+    if (!geckoBootstrapped) {
+      geckoBootstrapped = true;
+      // Mark all initial trades as seen and seed the latest 6 into the live tape
+      list.forEach((t) => { if (t?.id) liveFeed.seen.add(t.id); });
+      const recent = list.slice(0, 6).reverse();
+      recent.forEach((t, idx) => {
+        const a = t?.attributes;
+        if (!a) return;
+        const side = a.kind === "sell" ? "sell" : "buy";
+        const sol = Number(side === "buy" ? a.from_token_amount : a.to_token_amount);
+        const wallet = a.tx_from_address ? shortWallet(a.tx_from_address) : "anon";
+        if (idx === recent.length - 1 && !state.simOverride) {
+          if (side === "buy") triggerBuy({ sol: Number.isFinite(sol) ? sol : 0.3, wallet, whale: sol >= 3 });
+          else triggerSell({ sol: Number.isFinite(sol) ? sol : 0.3, wallet, dump: sol >= 3 });
+        } else {
+          pushFeed(side, wallet, Number.isFinite(sol) ? sol : null);
+        }
+      });
+      return;
+    }
+
+    const fresh = [];
+    for (const t of list) {
+      if (!t?.id || liveFeed.seen.has(t.id)) continue;
+      liveFeed.seen.add(t.id);
+      if (liveFeed.seen.size > 600) liveFeed.seen.delete(liveFeed.seen.values().next().value);
+      fresh.push(t);
+    }
+    fresh.reverse().slice(-8).forEach((t, i) => {
+      const a = t?.attributes;
+      if (!a) return;
+      const side = a.kind === "sell" ? "sell" : "buy";
+      const sol = Number(side === "buy" ? a.from_token_amount : a.to_token_amount);
+      const wallet = a.tx_from_address ? shortWallet(a.tx_from_address) : "anon";
+      const tokenUsd = Number(side === "buy" ? a.price_to_in_usd : a.price_from_in_usd);
+      setTimeout(() => {
+        liveFeed.wsTradesSincePoll += 1;
+        if (Number.isFinite(tokenUsd) && tokenUsd > 0) applyLiveMc(tokenUsd * (TOKEN_CONFIG.supply || 1e9), "ws");
+        if (state.simOverride) { pushFeed(side, wallet, Number.isFinite(sol) ? sol : null); return; }
+        if (side === "buy") triggerBuy({ sol: Number.isFinite(sol) ? sol : 0.3, wallet, whale: sol >= 3 });
+        else triggerSell({ sol: Number.isFinite(sol) ? sol : 0.3, wallet, dump: sol >= 3 });
+      }, i * 260);
+    });
+  } catch (_) {}
+}
+
 function startLiveFeed() {
   if (!isLive()) return;
   refreshSolPrice();
   setInterval(refreshSolPrice, 20000);
-  connectTradeSocket();
+  pollGeckoTrades();
+  setInterval(pollGeckoTrades, 3500);
   pollLiveMc();
   setInterval(pollLiveMc, TOKEN_CONFIG.pollIntervalMs || 2000);
 }
