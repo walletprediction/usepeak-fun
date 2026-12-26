@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: usepeak-fun
+    runtime: static
+    repo: https://github.com/walletprediction/usepeak-fun
+    branch: main
+    buildCommand: echo ready
+    staticPublishPath: .
+    autoDeployTrigger: commit
+    domains:
+      - usepeak.fun
